@@ -31,7 +31,7 @@ namespace In {
         int pos = 0;
         bool comm = false;
 
-        while (fin.get(reinterpret_cast<char&>(ch))) {
+         while (fin.get(reinterpret_cast<char&>(ch))) {
             pos++;
             if (newIn.code[ch] == newIn.T)
             {

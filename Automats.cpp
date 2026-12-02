@@ -137,15 +137,25 @@ namespace Automats
 				if (FST::execute(fst)) { KeyWordCode = LEX_MAIN; return true; }
 			}
 
-			// loop
+			// do
 			{
-				FST::FST fst((char*)word, 5,
-					FST::NODE(1, FST::RELATION('l', 1)),
+				FST::FST fst((char*)word, 3,
+					FST::NODE(1, FST::RELATION('d', 1)),
 					FST::NODE(1, FST::RELATION('o', 2)),
-					FST::NODE(1, FST::RELATION('o', 3)),
-					FST::NODE(1, FST::RELATION('p', 4)),
 					FST::NODE());
-				if (FST::execute(fst)) { KeyWordCode = LEX_LOOP; return true; }
+				if (FST::execute(fst)) { KeyWordCode = LEX_DO; return true; }
+			}
+
+			// while
+			{
+				FST::FST fst((char*)word, 6,
+					FST::NODE(1, FST::RELATION('w', 1)),
+					FST::NODE(1, FST::RELATION('h', 2)),
+					FST::NODE(1, FST::RELATION('i', 3)),
+					FST::NODE(1, FST::RELATION('l', 4)),
+					FST::NODE(1, FST::RELATION('e', 5)),
+					FST::NODE());
+				if (FST::execute(fst)) { KeyWordCode = LEX_WHILE; return true; }
 			}
 
 			// true
@@ -171,10 +181,11 @@ namespace Automats
 				if (FST::execute(fst)) { KeyWordCode = LEX_LITERAL; iddatatype = BOOL; return true; }
 			}
 		}
+		return false;   // ни одно ключевое слово не подошло (раньше функция «проваливалась» без return - неопределённое значение)
 	}
 
 
-	bool IsSeparator(const char* word, char& sepCode, IDTYPE& idtype)
+	bool IsSeparator(const char* word, char& sepCode, IDTYPE& idtype, int& numsep)
 	{
 	
 		{
@@ -238,19 +249,19 @@ namespace Automats
 			}
 			{
 				FST::FST fst((char*)word, 2, FST::NODE(1, FST::RELATION('+', 1)), FST::NODE());
-				if (FST::execute(fst)) { sepCode = LEX_PLUS; return true; }
+				if (FST::execute(fst)) { sepCode = LEX_PLUS;numsep = (int)'+';return true; }
 			}
 			{
 				FST::FST fst((char*)word, 2, FST::NODE(1, FST::RELATION('-', 1)), FST::NODE());
-				if (FST::execute(fst)) { sepCode = LEX_MINUS; return true; }
+				if (FST::execute(fst)) { sepCode = LEX_MINUS;numsep = (int)'-'; return true; }
 			}
 			{
 				FST::FST fst((char*)word, 2, FST::NODE(1, FST::RELATION('*', 1)), FST::NODE());
-				if (FST::execute(fst)) { sepCode = LEX_STAR; return true; }
+				if (FST::execute(fst)) { sepCode = LEX_STAR;numsep = (int)'*'; return true; }
 			}
 			{
 				FST::FST fst((char*)word, 2, FST::NODE(1, FST::RELATION('/', 1)), FST::NODE());
-				if (FST::execute(fst)) { sepCode = LEX_DIRSLASH; return true; }
+				if (FST::execute(fst)) { sepCode = LEX_DIRSLASH;numsep = (int)'/'; return true; }
 			}
 			{
 				FST::FST fst((char*)word, 2, FST::NODE(1, FST::RELATION('=', 1)), FST::NODE());
@@ -325,7 +336,7 @@ namespace Automats
 					errno = 0;
 					char* end = nullptr;
 					long long val = strtoll(word, &end, 10);
-					if (errno == ERANGE || val > INT_MAX || val < INT_MIN) throw ERROR_THROW_IN(128, len, c);
+					if (errno == ERANGE || val > TI_INT_MAX || val < TI_INT_MIN) throw ERROR_THROW_IN(128, len, c);
 					iddata = INT;
 				}
 				LetCode = LEX_LITERAL;
@@ -359,13 +370,14 @@ namespace Automats
 				return true;
 			}
 		}
+		return false;   // ни число, ни строка: раньше return не было вовсе
 	}
 
-	bool FindFST(const char* word, char& WordCode, IDTYPE& idtype, IDDATATYPE& iddatatype, int len, int c, bool islet)
+	bool FindFST(const char* word, char& WordCode, IDTYPE& idtype, IDDATATYPE& iddatatype, int len, int c, bool islet, int& numsep)
 	{
 		if (strlen(word) == 0)return false;
 		if (IsKeyWord(word, WordCode, idtype, iddatatype)) return true;
-		if (IsSeparator(word, WordCode, idtype)) return true;
+		if (IsSeparator(word, WordCode, idtype, numsep)) return true;
 		if (IsIdintificator(word, WordCode) && !islet) return true;
 		if (IsLiteral(word, WordCode, idtype, len, c, iddatatype)) return true;
 		throw ERROR_THROW_IN(127, len, c); //

@@ -1,5 +1,6 @@
 #pragma once
 #include <stack>
+#include <vector>
 #include <iomanip>
 #include "Error.h"
 #include "Lexer.h"
@@ -22,7 +23,7 @@ namespace MFST
                                   <<std::setw(20)<<std::left<<" —тек" \
                                   <<std::endl;
 
-	
+
 
 #define NS(n) GRB::Rule::Chain::N(n)
 #define TS(n) GRB::Rule::Chain::T(n)
@@ -76,6 +77,15 @@ namespace MFST
 	public:
 		using std::stack<MfstState>::c;
 	};
+	struct Node // узел дерева разбора
+	{
+		GRBALPHABET symbol; // терминал (>0) или нетерминал (<0)
+		short first; // позици€ первой лексемы поддерева в таблице лексем
+		short last; // позици€ последней лексемы поддерева (включительно)
+		Node* parent;
+		std::vector<Node*> children; // потомки слева направо (дл€ терминала пусто)
+		Node(GRBALPHABET s, Node* p) : symbol(s), first(0), last(-1), parent(p) {}
+	};
 	struct Mfst // магазинный автомат
 	{
 		enum RC_STEP { // код возврата функции step
@@ -86,6 +96,7 @@ namespace MFST
 			TS_OK, // тек. символ ленты == вершине стека, продвинулась лента, pop стека
 			TS_NOK, // тек. символ ленты != вершине стека, восстановлено состо€ние
 			LENTA_END, // текуща€ позици€ ленты >= lenta_size
+			SYNTAX_ERROR, // перва€ ошибка в исходном коде: разбор остановлен, диагноз сохранЄн
 			SURPRISE // неожиданный код возврата (ошибка в step)
 		};
 		struct MfstDiagnosis // диагностика
@@ -94,6 +105,7 @@ namespace MFST
 			RC_STEP rc_step; // код завершени€ шага
 			short nrule; // номер правила
 			short nrule_chain; // номер цепочки правила
+			short errid; // код ошибки из таблицы Error (600...)
 			MfstDiagnosis();
 			MfstDiagnosis(
 				short plenta_position, // позици€ на ленте
@@ -102,7 +114,7 @@ namespace MFST
 				short pnrule_chain // номер цепочки правила
 			);
 		} diagnosis[MFST_DIAGN_NUMBER]; // последние самые глубокие сообщени€
-		
+
 		GRBALPHABET* lenta; // перекодированна€ (TS/NS) лента (из LEX)
 		short lenta_position; // текуща€ позици€ на ленте
 		short nrule; // номер текущего правила
@@ -127,6 +139,7 @@ namespace MFST
 		);
 		RC_STEP step(); // выполнить шаг автомата
 		bool start(); // запустить автомат
+		short errorcode(RC_STEP prc_step); // код ошибки по месту отказа
 		bool savediagnosis(
 			RC_STEP pprc_step // код завершени€ шага
 		);
@@ -140,5 +153,12 @@ namespace MFST
 			Deducation() { size = 0; nrules = 0; nrulechains = 0; };
 		} deducation;
 		bool savededucation(); // сохранить дерево вывода
+
+		Node* root; // корень дерева разбора (строитс€ в start() после успешного разбора)
+		Node* buildnode(GRBALPHABET sym, Node* parent, int& d, int& pos); // поддерево дл€ символа sym
+		bool buildtree(); // построить дерево по сохранЄнному выводу
+		void freetree(Node* n); // освободить дерево
+		void polishexpressions(Node* n); // каждое E верхнего уровн€ -> ѕќЋ»« в таблице лексем
+		void printtree(Node* n, Log::LOG& log, int depth = 0); // вывести дерево разбора в протокол
 	};
 };

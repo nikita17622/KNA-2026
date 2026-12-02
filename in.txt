@@ -1,63 +1,52 @@
-fn f1(x:string)->string #ewgife
+fn f1( a: integer, y: integer) -> integer
 {
-# print(x);
+  return a*y;
 };
-fn f2(x:string)->string
-{
- print(x);
-};
-
-fn f3(x:string)->string
-{
- print(x);
-}
-
-fn f4(x:string)->string
-{
- print(x);
-};
-
 
 fn main() -> integer 
 {
-    let str: string = "aaa"; #fdskl
+    let str: string = "aaa";  
     let result: integer;
     result = 2;
-    print("hello world");
-    print('n');
-    print('n');
     let a: integer = 10;
     let b: integer; 
-    input(b);
-    let j: integer = 1;
-    j = 4;
+    let c: integer = 9; 
+    let d: integer = 8; 
+    let e: integer = 10; 
+
     b = 5;
-
-let rem: integer;
-    rem = a % 1;
-    print("a  b  ");
-    print(rem);
-? (a < b) -> {
-        print("a  b  true");
-    } 
-: -> {
-        print("a  b  false");
-    };
-
-    let shiftedright: integer = 16 >> 2;
-    loop {
-        print(i);
-        print("s");
-        i = i + 1;
-    } ? (i < 6);
-    let sym: symbol = 'q';
-    let boo: bool = true;
-? (a < b) -> {
-        print("a  b  true");
-    } 
-: -> {
-        print("a  b  false");
-    };
-    };
+    let j: integer;
+    j = a - b / (c + d * e);
+    b = 1 + 2 + 3 - (2 - 0) * 9;
+    j = f1(3,4) / result;
 
 
+    ?(1<12) 
+{
+print("wewe");
+}
+:
+{
+print("wewe");
+}
+
+
+
+    # let missingsemicolon: integer
+
+    # let testexpr: integer = (a + b;
+
+    # let twooperands: integer = a b;
+
+    # let let x: integer;
+
+    # a = 5
+
+    # a = 5 + 3);
+
+    # a = (5) 3;
+
+    # 5 = a;
+
+    return 0;
+};

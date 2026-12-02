@@ -8,7 +8,6 @@
 
 namespace LEXER
 {
-	extern int lastIndex;
 
 	struct Lexer
 	{

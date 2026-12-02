@@ -9,7 +9,8 @@
 #define LEX_SYMBOL          't'   
 #define LEX_LET             'L'   
 #define LEX_INPUT           'n'  
-#define LEX_LOOP            'o' 
+#define LEX_DO              'D'   
+#define LEX_WHILE           'w'   
 #define LEX_TRUE            'T'   
 #define LEX_FALSE           'F' 
 #define LEX_ID              'i'   
@@ -51,7 +52,7 @@ namespace LT
     {
         int maxsize;
         int size;
-        Entry* table;     
+        Entry* table;
     };
 
     LexTable Create(int size);

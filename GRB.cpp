@@ -14,13 +14,14 @@ namespace GRB
 
     // Грамматика в нормальной форме Грейбаха: каждая цепочка начинается с терминала,
     // у цепочек одного правила разные первые терминалы (разбор без возвратов).
-    // Лексемы: f=fn, i=идентификатор, m=main, t=тип, L=let, n=input, o=loop, p=print, r=return,
+    // Лексемы: f=fn, i=идентификатор, m=main, t=тип, L=let, n=input, D=do, w=while, p=print, r=return,
     //          l=литерал (в т.ч. true/false), ^ это ->, v=+ - * /, [ это <<, ] это >>, $=дно стека.
+    // ? ( усл ) -> { } : -> { } ;   - условный оператор (if / else)
     // Ленте (ТЛ) нужен завершающий '$'.
-    // Коды ошибок: 600 - структура программы, 601 - оператор, 602 - выражение,
-    //              603 - параметры функции, 604 - параметры вызова.
+    // Точный код ошибки выбирает Mfst::errorcode по месту отказа (см. MFST.cpp, таблица кодов 600-620 в Error.cpp);
+    // iderror правил ниже - запасной вариант.
     Greibach greibach(NS('S'), TS('$'),
-        20, // число правил
+        19, // число правил
 
         // ---- S  программа: одна или несколько функций (main - тоже функция)
         Rule(NS('S'), GRB_ERROR_SERIES + 0, 1,
@@ -58,16 +59,17 @@ namespace GRB
             Rule::Chain(1, TS('$'))                                                                 // U -> $   : конец программы после };
         ),
 
-        // ---- N  блок: операторы до закрывающей } (} входит в N). Один и тот же N у функций, loop и ?:
-        Rule(NS('N'), GRB_ERROR_SERIES + 1, 8,
+        // ---- N  блок: операторы до закрывающей } (} входит в N). Один и тот же N у функций, циклов и ?:
+        Rule(NS('N'), GRB_ERROR_SERIES + 1, 9,
             Rule::Chain(1, TS('}')),                                                                 // N -> }   : конец блока (пустой блок или после последнего оператора)
             Rule::Chain(6, TS('L'), TS('i'), TS(':'), TS('t'), NS('X'), NS('N')),                    // N -> L i : t X N   : let имя : тип ...   + следующий оператор
             Rule::Chain(3, TS('i'), NS('Q'), NS('N')),                                               // N -> i Q N   : присваивание или вызов функции (разбирает Q)
             Rule::Chain(5, TS('p'), TS('('), NS('C'), TS(';'), NS('N')),                             // N -> p ( C ; N   : print( выражение );
             Rule::Chain(6, TS('n'), TS('('), TS('i'), TS(')'), TS(';'), NS('N')),                    // N -> n ( i ) ; N   : input( имя );
             Rule::Chain(3, TS('r'), NS('E'), NS('N')),                                               // N -> r E N   : return выражение;
-            Rule::Chain(3, TS('o'), NS('Z'), NS('N')),                                               // N -> o Z N   : цикл (разбирает Z)
-            Rule::Chain(12, TS('?'), TS('('), NS('C'), TS('^'), TS('{'), NS('N'), TS(':'), TS('^'), TS('{'), NS('N'), TS(';'), NS('N')) // N -> ? ( C ^ { N : ^ { N ; N   : ? (усл) -> { тело } : -> { тело };
+            Rule::Chain(8, TS('D'), TS('{'), NS('N'), TS('w'), TS('('), NS('C'), TS(';'), NS('N')),  // N -> D { N w ( C ; N   : do { тело } while (усл);   - цикл с постусловием
+            Rule::Chain(7, TS('w'), TS('('), NS('C'), TS('{'), NS('N'), TS(';'), NS('N')),           // N -> w ( C { N ; N   : while (усл) { тело };   - цикл с предусловием
+            Rule::Chain(12, TS('?'), TS('('), NS('C'), TS('^'), TS('{'), NS('N'), TS(':'), TS('^'), TS('{'), NS('N'), TS(';'), NS('N')) // N -> ? ( C ^ { N : ^ { N ; N   : ? (усл) -> { тело } : -> { тело };   - if / else
         ),
 
         // ---- X  хвост let: ';' или '= выражение'
@@ -80,12 +82,6 @@ namespace GRB
         Rule(NS('Q'), GRB_ERROR_SERIES + 1, 2,
             Rule::Chain(2, TS('='), NS('E')),                                                        // Q -> = E   : имя = выражение;
             Rule::Chain(3, TS('('), NS('A'), TS(';'))                                               // Q -> ( A ;   : вызов функции как оператор: имя( ... );
-        ),
-
-        // ---- Z  хвост loop: с пост- или пред-условием
-        Rule(NS('Z'), GRB_ERROR_SERIES + 1, 2,
-            Rule::Chain(6, TS('{'), NS('N'), TS('?'), TS('('), NS('C'), TS(';')),                    // Z -> { N ? ( C ;   : loop { тело } ? (усл);       - с постусловием
-            Rule::Chain(6, TS('?'), TS('('), NS('C'), TS('{'), NS('N'), TS(';'))                    // Z -> ? ( C { N ;   : loop ? (усл) { тело };       - с предусловием
         ),
 
         // ---- E  выражение, заканчивающееся ';' (';' входит в выражение)
@@ -161,71 +157,71 @@ namespace GRB
     );
 
 
-	Rule::Chain::Chain(short psize, GRBALPHABET s, ...)
-	{
-		nt = new GRBALPHABET[size = psize];
-		int* p = (int*)&s;
-		for (short i = 0; i < psize; ++i) nt[i] = (GRBALPHABET)p[i];
-	};
+    Rule::Chain::Chain(short psize, GRBALPHABET s, ...)
+    {
+        nt = new GRBALPHABET[size = psize];
+        int* p = (int*)&s;
+        for (short i = 0; i < psize; ++i) nt[i] = (GRBALPHABET)p[i];
+    };
 
-	Rule::Rule(GRBALPHABET pnn, int piderror, short psize, Chain c, ...)
-	{
-		nn = pnn;
-		iderror = piderror;
-		chains = new Chain[size = psize];
-		Chain* p = &c;
-		for (int i = 0; i < size; i++) chains[i] = p[i];
-	};
+    Rule::Rule(GRBALPHABET pnn, int piderror, short psize, Chain c, ...)
+    {
+        nn = pnn;
+        iderror = piderror;
+        chains = new Chain[size = psize];
+        Chain* p = &c;
+        for (int i = 0; i < size; i++) chains[i] = p[i];
+    };
 
-	Greibach::Greibach(GRBALPHABET pstartN, GRBALPHABET pstbottom, short psize, Rule r, ...)
-	{
-		startN = pstartN;
-		stbottomT = pstbottom;
-		rules = new Rule[size = psize];
-		Rule* p = &r;
-		for (int i = 0; i < size; i++) rules[i] = p[i];
-	};
+    Greibach::Greibach(GRBALPHABET pstartN, GRBALPHABET pstbottom, short psize, Rule r, ...)
+    {
+        startN = pstartN;
+        stbottomT = pstbottom;
+        rules = new Rule[size = psize];
+        Rule* p = &r;
+        for (int i = 0; i < size; i++) rules[i] = p[i];
+    };
 
-	Greibach getGreibach() { return greibach; };
+    Greibach getGreibach() { return greibach; };
 
-	short Greibach::getRule(GRBALPHABET pnn, Rule& prule)
-	{
-		short rc = -1;
-		short k = 0;
-		while (k < size && rules[k].nn != pnn) k++;
-		if (k < size) prule = rules[rc = k];
-		return rc;
-	};
+    short Greibach::getRule(GRBALPHABET pnn, Rule& prule)
+    {
+        short rc = -1;
+        short k = 0;
+        while (k < size && rules[k].nn != pnn) k++;
+        if (k < size) prule = rules[rc = k];
+        return rc;
+    };
 
-	Rule Greibach::getRule(short n)
-	{
-		Rule rc;
-		if (n < size) rc = rules[n];
-		return rc;
-	};
+    Rule Greibach::getRule(short n)
+    {
+        Rule rc;
+        if (n < size) rc = rules[n];
+        return rc;
+    };
 
-	char* Rule::getCRule(char* b, short nchain) // получить правило в виде №->цепочка
-	{
-		char bchain[200];
-		b[0] = Chain::alphabet_to_char(nn); b[1] = '-'; b[2] = '>'; b[3] = 0x00;
-		chains[nchain].getCChain(bchain);
-		strcat_s(b, sizeof(bchain) + 5, bchain);
-		return b;
-	};
+    char* Rule::getCRule(char* b, short nchain) // получить правило в виде №->цепочка
+    {
+        char bchain[200];
+        b[0] = Chain::alphabet_to_char(nn); b[1] = '-'; b[2] = '>'; b[3] = 0x00;
+        chains[nchain].getCChain(bchain);
+        strcat_s(b, sizeof(bchain) + 5, bchain);
+        return b;
+    };
 
-	short Rule::getNextChain(GRBALPHABET t, Rule::Chain& pchain, short j)
-	{
-		short rc = -1;
-		while (j < size && chains[j].nt[0] != t) ++j;
-		rc = (j < size ? j : -1);
-		if (rc >= 0) pchain = chains[rc];
-		return rc;
-	};
+    short Rule::getNextChain(GRBALPHABET t, Rule::Chain& pchain, short j)
+    {
+        short rc = -1;
+        while (j < size && chains[j].nt[0] != t) ++j;
+        rc = (j < size ? j : -1);
+        if (rc >= 0) pchain = chains[rc];
+        return rc;
+    };
 
-	char* Rule::Chain::getCChain(char* b) // получить правую сторону правила
-	{
-		for (int i = 0; i < size; i++) b[i] = Chain::alphabet_to_char(nt[i]);
-		b[size] = 0x00;
-		return b;
-	};
+    char* Rule::Chain::getCChain(char* b) // получить правую сторону правила
+    {
+        for (int i = 0; i < size; i++) b[i] = Chain::alphabet_to_char(nt[i]);
+        b[size] = 0x00;
+        return b;
+    };
 }

@@ -10,17 +10,30 @@
 using namespace std;
 namespace LEXER
 {
-	IT::IDDATATYPE iddatatype = IT::IDDATATYPE::NONE;   // тип данных последнего слова-типа / литерала
-	IT::IDTYPE idtype = IT::IDTYPE::V;                  // нужен только сигнатуре Automats, лексер его больше не использует
-	bool islet = false;                                 // сейчас накоплен литерал в кавычках
-	int lastIndex = 0;                                  // не используется (оставлен, т.к. объявлен в Lexer.h)
+	IT::IDDATATYPE iddatatype = IT::IDDATATYPE::NONE;
+	IT::IDTYPE idtype = IT::IDTYPE::V;
+	bool islet = false;
 
-	// ---- состояние для определения вида идентификатора (V / F / P) и типов ----
-	static int  lastDecl = -1;      // индекс в ТИ последнего ОБЪЯВЛЕННОГО идентификатора: ему достанется тип из "имя: тип"
-	static int  curFunc = -1;       // индекс в ТИ последней объявленной функции: ей достанется тип из "-> тип"
+	static int  curFunc = -1;
 	static bool inHeader = false;   // мы внутри скобок заголовка функции fn имя( ... ) -> идентификаторы здесь параметры
 	static char nextSym = '\0';     // ближайший непробельный символ после текущего слова (отличает вызов f( от переменной)
-	static int  litCount = 0;       // счётчик для имён литералов в ТИ: L0, L1, ...
+	static int  litCount = 0;
+	static int numberSep = LT_TI_NULLIDX;
+	static int lastIndex = 0;
+	// Инициализация при объявлении:  let x : integer = 5 ;
+	// В момент ';' хвост ТЛ (ещё без ';') выглядит как  L i : t = l  - значение литерала переносим в запись переменной.
+	static void ApplyInitValue(LT::LexTable& lt, IT::IdTable& it)
+	{
+		int n = lt.size;
+		if (n < 6) return;
+		const LT::Entry* e = lt.table + n - 6;
+		if (e[0].lexema[0] != LEX_LET || e[1].lexema[0] != LEX_ID || e[2].lexema[0] != LEX_COLON ||
+			e[3].lexema[0] != LEX_INTEGER || e[4].lexema[0] != LEX_ASSIGN || e[5].lexema[0] != LEX_LITERAL) return;
+
+		IT::Entry& var = it.table[e[1].idxTI];
+		const IT::Entry& lit = it.table[e[5].idxTI];
+		if (var.iddatatype == lit.iddatatype) var.value = lit.value;   // несовпадение типов (integer = "abc") - дело семантического анализа
+	}
 
 	Lexer::Lexer()
 	{
@@ -33,87 +46,71 @@ namespace LEXER
 	{
 		LT::Entry ltentry;
 		ltentry.lexema[0] = lexSymbol;
-		ltentry.idxTI = LT_TI_NULLIDX;
+		ltentry.idxTI = (numberSep != LT_TI_NULLIDX) ? numberSep : LT_TI_NULLIDX;
+		numberSep = LT_TI_NULLIDX;
 		ltentry.numberStr = line;
 		LT::Add(lexTable, ltentry);
 		islet = false;
 	}
 
-	// Литерал получает СВОЮ запись в ТИ (idtype = L). Раньше значение затирало последний идентификатор.
 	void Lexer::AddLeteral(char lexSymbol, int line, char word[])
 	{
 		islet = false;
-		IT::Entry e = {};                               // обнуляем: value = 0
-		e.idtype = IT::L;
-		e.iddatatype = iddatatype;
-		e.idxFirstLT = lexTable.size;
-		sprintf_s(e.id, "L%d", litCount++);
+		IT::Entry itentry;
+		memset(&itentry, 0, sizeof(itentry));
+		itentry.iddatatype = iddatatype;
+		itentry.idtype = IT::L;
+		sprintf_s(itentry.id, sizeof(itentry.id), "L%d", idTable.size);   // заглавная L: с идентификаторами (строчные) не пересечётся
+		itentry.idxFirstLT = lexTable.size;
 
-		switch (iddatatype)
+		if (iddatatype == IT::STR)
 		{
-		case IT::INT:    e.value.valInt = (int)strtoll(word, nullptr, 10); break;
-		case IT::BOOL:   e.value.valBool = (strcmp(word, "true") == 0); break;
-		case IT::SYMBOL: e.value.valSymbol = word[0]; break;
-		case IT::STR:
-		{
-			size_t n = strlen(word);                    // длина уже проверена при чтении (<= STR_CAP)
-			memcpy(e.value.valStr.str, word, n);
-			e.value.valStr.str[n] = '\0';
-			e.value.valStr.len = (char)n;               // в IT.h лучше сделать unsigned char len
-			break;
+			strncpy_s(itentry.value.valStr.str, sizeof(itentry.value.valStr.str), word, _TRUNCATE);
+			itentry.value.valStr.len = (char)strlen(itentry.value.valStr.str);
 		}
-		default: break;
-		}
-		IT::Add(idTable, e);
+		else if (iddatatype == IT::SYMBOL) itentry.value.valSymbol = word[0];
+		else if (iddatatype == IT::BOOL)   itentry.value.valBool = (strlen(word) == 4);       // true / false
+		else { itentry.iddatatype = IT::INT; itentry.value.valInt = (int)strtoll(word, nullptr, 10); }
 
 		LT::Entry ltentry;
 		ltentry.lexema[0] = lexSymbol;
 		ltentry.numberStr = line;
-		ltentry.idxTI = idTable.size - 1;               // индекс ТОЛЬКО ЧТО добавленной записи
+		ltentry.idxTI = idTable.size;          // индекс только что создаваемой записи
+		IT::Add(idTable, itentry);
 		LT::Add(lexTable, ltentry);
 	}
 
-	// Вид идентификатора определяем по ПРЕДЫДУЩЕЙ лексеме в ТЛ:
-	//   fn  <имя>            -> F (функция)
-	//   let <имя>            -> V (переменная)
-	//   fn имя( <имя> : ...  -> P (параметр: внутри скобок заголовка, после '(' или ',')
-	//   иначе - использование: имя( -> F (вызов), остальное -> V
 	void Lexer::AddIdentifikator(char lexSymbol, int line, char word[])
 	{
+		int id = IsId(idTable, word);
 		islet = false;
-		if (strlen(word) >= ID_MAXSIZE) word[ID_MAXSIZE - 1] = '\0';   // усечение ДО поиска в ТИ, иначе длинное имя не найдётся
 
+		// вид идентификатора по контексту: после fn - функция, внутри скобок заголовка - параметр, иначе переменная
 		char prev = lexTable.size > 0 ? lexTable.table[lexTable.size - 1].lexema[0] : '\0';
-		bool decl = true;
-		IT::IDTYPE kind;
-		if (prev == LEX_FUNCTION) kind = IT::F;
-		else if (prev == LEX_LET) kind = IT::V;
-		else if (inHeader && (prev == LEX_LEFTHESIS || prev == LEX_COMMA)) kind = IT::P;
-		else { decl = false; kind = (nextSym == '(') ? IT::F : IT::V; }
+		IT::IDTYPE kind = (prev == LEX_FUNCTION) ? IT::F : (inHeader ? IT::P : IT::V);
 
-		int idx = IT::IsId(idTable, word);
-		if (idx == -1)                                  // новый идентификатор
+		if (id == -1)                          // новый идентификатор
 		{
-			IT::Entry e = {};
-			e.iddatatype = IT::NONE;                    // тип придёт позже: он записывается после имени ("x: integer")
-			e.idtype = kind;
-			e.idxFirstLT = lexTable.size;
-			strncpy_s(e.id, sizeof(e.id), word, _TRUNCATE);
-			IT::Add(idTable, e);
-			idx = idTable.size - 1;
+			IT::Entry itentry;
+			memset(&itentry, 0, sizeof(itentry));   // значение по умолчанию: 0 / "" / false
+			itentry.iddatatype = IT::NONE;          // тип появится позже: после ':' или после '->'
+			itentry.idtype = kind;
+			strncpy_s(itentry.id, sizeof(itentry.id), word, _TRUNCATE);   // копирует не больше 9 символов и ставит '\0'
+			itentry.idxFirstLT = lexTable.size;
+			id = idTable.size;
+			IT::Add(idTable, itentry);
 		}
-		if (decl)
-		{
-			lastDecl = idx;
-			if (kind == IT::F) curFunc = idx;
-		}
+		lastIndex = id;
+		if (kind == IT::F) curFunc = id;       // запоминаем функцию: её тип придёт после '->'
+
 
 		LT::Entry ltentry;
 		ltentry.lexema[0] = lexSymbol;
 		ltentry.numberStr = line;
-		ltentry.idxTI = idx;                            // был инвертирован: новый -> NULL, существующий -> size
+		ltentry.idxTI = id;                    // индекс идентификатора в ТИ - и для нового, и для уже существующего
 		LT::Add(lexTable, ltentry);
 	}
+
 
 	void Lexer::FunctionCall(char& lexSymbol, int currentLine, char word[])
 	{
@@ -122,15 +119,21 @@ namespace LEXER
 
 		if (lexSymbol == LEX_ID) AddIdentifikator(lexSymbol, currentLine, word);
 		else if (lexSymbol == LEX_LITERAL) AddLeteral(lexSymbol, currentLine, word);
-		else if (lexSymbol == LEX_MAIN && prev == LEX_FUNCTION) AddIdentifikator(lexSymbol, currentLine, word);  // fn main: функция тоже попадает в ТИ
+		else if (lexSymbol == LEX_MAIN && prev == LEX_FUNCTION) AddIdentifikator(lexSymbol, currentLine, word);
 		else
 		{
-			if (lexSymbol == 't')       // слово-тип стоит ПОСЛЕ имени
+			if (lexSymbol == LEX_INTEGER)         // 't' - любой тип данных
 			{
-				if (prev == LEX_COLON && lastDecl >= 0) idTable.table[lastDecl].iddatatype = iddatatype;   // x: integer
-				else if (prev == LEX_ARROW && curFunc >= 0) idTable.table[curFunc].iddatatype = iddatatype; // -> integer
+				int n = lexTable.size;
+				// имя : тип  - идентификатор лежит в ТЛ прямо перед ':' (переменная или параметр)
+				if (prev == LEX_COLON && n >= 2 && lexTable.table[n - 2].lexema[0] == LEX_ID)
+					idTable.table[lexTable.table[n - 2].idxTI].iddatatype = iddatatype;
+				// -> тип  - тип возвращаемого значения текущей функции
+				else if (prev == LEX_ARROW && curFunc >= 0)
+					idTable.table[curFunc].iddatatype = iddatatype;
 			}
-			else if (lexSymbol == LEX_LEFTHESIS)   // '(' сразу после "fn имя" открывает список параметров
+			else if (lexSymbol == LEX_SEMICOLON) ApplyInitValue(lexTable, idTable);
+			else if (lexSymbol == LEX_LEFTHESIS)
 			{
 				int n = lexTable.size;
 				char p2 = n >= 2 ? lexTable.table[n - 2].lexema[0] : '\0';
@@ -140,14 +143,14 @@ namespace LEXER
 			AddLex(lexSymbol, currentLine);
 		}
 		lexSymbol = '\0';
-		iddatatype = IT::IDDATATYPE::NONE;     // сброс: иначе тип "протекает" в следующие слова
+		iddatatype = IT::IDDATATYPE::NONE;
 		idtype = IT::IDTYPE::V;
 	}
 
 	void Lexer::CallCheckFunction(char* word, char& lexSymbol, int& len, int& c, int& lengthWord)
 	{
 		word[lengthWord] = '\0';
-		Automats::FindFST(word, lexSymbol, idtype, iddatatype, len, c, islet);
+		Automats::FindFST(word, lexSymbol, idtype, iddatatype, len, c, islet, numberSep);
 		lengthWord = 0;
 	}
 
@@ -156,12 +159,12 @@ namespace LEXER
 		char word[256] = "";
 		char currentSymbol, lexSymbol = '\0';
 		int currentPos = 0, currentLine = 1, lengthWord = 0;
-		const int STR_CAP = (int)sizeof(IT::Entry::value.valStr.str) - 1;   // макс. символов строки (без '\0')
+		const int STR_CAP = (int)sizeof(IT::Entry::value.valStr.str) - 1;
 
-		// добавить символ в строку-литерал с проверкой границы
+
 		auto put = [&](char ch) { if (lengthWord >= STR_CAP) throw ERROR_THROW(129); word[lengthWord++] = ch; };
 
-		for (int i = 0; i <= in.size; i++)    // i == in.size: '\0' работает как стоп-символ и сбрасывает последнее слово
+		for (int i = 0; i <= in.size; i++)
 		{
 			currentSymbol = in.text[i];
 			currentPos++;
@@ -173,7 +176,7 @@ namespace LEXER
 			if (currentSymbol == '\n' || currentSymbol == '\0')
 			{
 				CallCheckFunction(word, lexSymbol, currentLine, currentPos, lengthWord);
-				FunctionCall(lexSymbol, currentLine, word);      // ДО currentLine++: лексема остаётся на своей строке
+				FunctionCall(lexSymbol, currentLine, word);
 				currentLine++;
 				currentPos = 0;
 			}
@@ -192,13 +195,13 @@ namespace LEXER
 			else if (currentSymbol == '\"')
 			{
 				CallCheckFunction(word, lexSymbol, currentLine, currentPos, lengthWord);
-				FunctionCall(lexSymbol, currentLine, word);      // слово перед кавычкой не должно потеряться
+				FunctionCall(lexSymbol, currentLine, word);
 
 				currentSymbol = in.text[++i];
 				currentPos++;
 				while (currentSymbol != '\"')
 				{
-					if (currentSymbol == '\0') throw ERROR_THROW(129);          // кавычка не закрыта
+					if (currentSymbol == '\0') throw ERROR_THROW(129);
 					if (currentSymbol == '\\' && in.text[i + 1] != '\0')        // \" и \\ не закрывают строку
 					{
 						put(currentSymbol);
@@ -218,7 +221,7 @@ namespace LEXER
 
 				currentSymbol = in.text[++i];
 				currentPos++;
-				if (currentSymbol == '\'' || currentSymbol == '\0') throw ERROR_THROW(129);   // пустой или незакрытый symbol
+				if (currentSymbol == '\'' || currentSymbol == '\0') throw ERROR_THROW(129);
 				word[lengthWord++] = currentSymbol;
 				if (in.text[++i] != '\'') throw ERROR_THROW(129);
 
@@ -226,7 +229,7 @@ namespace LEXER
 				islet = true;
 				CallCheckFunction(word, lexSymbol, currentLine, currentPos, lengthWord);
 			}
-			else if (currentSymbol == '<' || currentSymbol == '>')    // < << > >>
+			else if (currentSymbol == '<' || currentSymbol == '>')
 			{
 				CallCheckFunction(word, lexSymbol, currentLine, currentPos, lengthWord);
 				FunctionCall(lexSymbol, currentLine, word);
@@ -235,7 +238,7 @@ namespace LEXER
 				if (in.text[i + 1] == currentSymbol) { word[lengthWord++] = currentSymbol; i++; }
 				CallCheckFunction(word, lexSymbol, currentLine, currentPos, lengthWord);
 			}
-			else if (currentSymbol == '-')                            // - и ->
+			else if (currentSymbol == '-')
 			{
 				CallCheckFunction(word, lexSymbol, currentLine, currentPos, lengthWord);
 				FunctionCall(lexSymbol, currentLine, word);
@@ -246,7 +249,7 @@ namespace LEXER
 			}
 			else
 			{
-				if (lengthWord >= (int)sizeof(word) - 1) throw ERROR_THROW_IN(127, currentLine, currentPos);   // слишком длинное слово
+				if (lengthWord >= (int)sizeof(word) - 1) throw ERROR_THROW_IN(127, currentLine, currentPos);
 				word[lengthWord++] = currentSymbol;
 			}
 			FunctionCall(lexSymbol, currentLine, word);
@@ -257,11 +260,8 @@ namespace LEXER
 	{
 		if (!log.stream) return;
 
-		// ============================================================
-		// 1. ТАБЛИЦА ЛЕКСЕМ (ТЛ)
-		// ============================================================
 		*(log.stream) << "            ТАБЛИЦА ЛЕКСЕМ (ТЛ)\n";
-		int currentLine = -1;                 // был char: после строки 127 номера строк ломались
+		int currentLine = -1;
 
 		for (int i = 0; i < lexTable.size; i++)
 		{
@@ -275,9 +275,6 @@ namespace LEXER
 		}
 		*(log.stream) << "\n\n";
 
-		// ============================================================
-		// 2. ТАБЛИЦА ИДЕНТИФИКАТОРОВ (ТИ)
-		// ============================================================
 		*(log.stream) << "                     ТАБЛИЦА ИДЕНТИФИКАТОРОВ (ТИ)\n";
 		*(log.stream) << "=======================================================================================\n";
 		*(log.stream) << setw(5) << left << "ID"
@@ -286,7 +283,6 @@ namespace LEXER
 			<< setw(15) << left << "Тип ID"
 			<< setw(10) << left << "Индекс ТЛ"
 			<< "Значение" << "\n";
-		*(log.stream) << "=======================================================================================\n";
 
 		for (int i = 0; i < idTable.size; i++)
 		{
@@ -312,12 +308,12 @@ namespace LEXER
 				<< setw(15) << left << idtypeStr
 				<< setw(10) << left << e.idxFirstLT;
 
-			// значение есть только у литералов; читаем то поле union, которое записывали
-			if (e.idtype != IT::L)                     *(log.stream) << "-";
+
+			if (e.idtype == IT::F || e.idtype == IT::P || e.iddatatype == IT::NONE) *(log.stream) << "-";
 			else if (e.iddatatype == IT::INT)          *(log.stream) << e.value.valInt;
 			else if (e.iddatatype == IT::STR)          *(log.stream) << "\"" << e.value.valStr.str << "\"";
-			else if (e.iddatatype == IT::SYMBOL)       *(log.stream) << "'" << e.value.valSymbol << "'";   // был valStr.str: читал мусор
-			else if (e.iddatatype == IT::BOOL)         *(log.stream) << (e.value.valBool ? "true" : "false"); // был valInt == 1: читал мусор
+			else if (e.iddatatype == IT::SYMBOL)       *(log.stream) << "'" << e.value.valSymbol << "'";
+			else if (e.iddatatype == IT::BOOL)         *(log.stream) << (e.value.valBool ? "true" : "false");
 
 			*(log.stream) << "\n";
 		}
